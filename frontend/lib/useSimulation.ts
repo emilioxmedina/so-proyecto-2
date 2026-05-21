@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback, useRef } from "react"
+import { useState, useEffect, useCallback, useRef, useMemo } from "react"
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -28,6 +28,11 @@ export interface Mesa {
   cliente_id?: number
   plato?: string
   prioridad?: Priority
+  comiendo?: boolean
+}
+
+export interface WaitingClient {
+  id: number
 }
 
 export interface OrderItem {
@@ -42,6 +47,17 @@ export interface WorkerState {
   plato?: string
   cliente_id?: number
   prioridad?: string
+}
+
+export interface ResourceStats {
+  mesasOcupadas: number
+  mesasTotal: number
+  cocinosActivos: number
+  meserosActivos: number
+  pedidosEnCola: number
+  clientesEsperando: number
+  platosPreparados: number
+  platosServidos: number
 }
 
 export interface LogEntry {
@@ -61,7 +77,9 @@ export interface SimulationHook {
   config: SimConfig
   setConfig: (c: SimConfig) => void
   stats: Stats
+  resourceStats: ResourceStats
   mesas: Mesa[]
+  waitingClients: WaitingClient[]
   cola: OrderItem[]
   cocineros: Record<number, WorkerState>
   meseros: Record<number, WorkerState>
@@ -89,24 +107,37 @@ function emptyMesas(n: number): Mesa[] {
 // ── Hook ──────────────────────────────────────────────────────────────────────
 
 export function useSimulation(): SimulationHook {
-  const [status,       setStatus]       = useState<SimStatus>("idle")
-  const [connected,    setConnected]    = useState(false)
-  const [escenario,    setEscenario]    = useState("Normal")
-  const [escenarios,   setEscenarios]   = useState<Record<string, string>>({})
-  const [config,       setConfig]       = useState<SimConfig>(DEFAULT_CONFIG)
-  const [stats,        setStats]        = useState<Stats>(DEFAULT_STATS)
-  const [mesas,        setMesas]        = useState<Mesa[]>(emptyMesas(5))
-  const [cola,         setCola]         = useState<OrderItem[]>([])
-  const [cocineros,    setCocineros]    = useState<Record<number, WorkerState>>({})
-  const [meseros,      setMeseros]      = useState<Record<number, WorkerState>>({})
-  const [logs,         setLogs]         = useState<LogEntry[]>([])
-  const [lastEvent,    setLastEvent]    = useState<LogEntry | null>(null)
-  const [deadlockState,setDeadlockState]= useState<DeadlockState>("none")
-  const [summary,      setSummary]      = useState<(Stats & { escenario: string }) | null>(null)
+  const [status,        setStatus]        = useState<SimStatus>("idle")
+  const [connected,     setConnected]     = useState(false)
+  const [escenario,     setEscenario]     = useState("Normal")
+  const [escenarios,    setEscenarios]    = useState<Record<string, string>>({})
+  const [config,        setConfig]        = useState<SimConfig>(DEFAULT_CONFIG)
+  const [stats,         setStats]         = useState<Stats>(DEFAULT_STATS)
+  const [mesas,         setMesas]         = useState<Mesa[]>(emptyMesas(5))
+  const [waitingClients,setWaitingClients]= useState<WaitingClient[]>([])
+  const [cola,          setCola]          = useState<OrderItem[]>([])
+  const [cocineros,     setCocineros]     = useState<Record<number, WorkerState>>({})
+  const [meseros,       setMeseros]       = useState<Record<number, WorkerState>>({})
+  const [logs,          setLogs]          = useState<LogEntry[]>([])
+  const [lastEvent,     setLastEvent]     = useState<LogEntry | null>(null)
+  const [deadlockState,  setDeadlockState]  = useState<DeadlockState>("none")
+  const [summary,        setSummary]        = useState<(Stats & { escenario: string }) | null>(null)
+  const [platosServidos, setPlatosServidos] = useState(0)
 
   // clientMesaMap tracks which visual slot each client occupies
   const clientMesaMapRef = useRef<Map<number, number>>(new Map())
   const logCounterRef    = useRef(0)
+
+  const resourceStats = useMemo<ResourceStats>(() => ({
+    mesasOcupadas:    mesas.filter(m => m.ocupada).length,
+    mesasTotal:       mesas.length,
+    cocinosActivos:   Object.values(cocineros).filter(c => c.estado === "cocinando").length,
+    meserosActivos:   Object.values(meseros).filter(m => m.estado === "entregando").length,
+    pedidosEnCola:    cola.length,
+    clientesEsperando:waitingClients.length,
+    platosPreparados: stats.completados,
+    platosServidos,
+  }), [mesas, cocineros, meseros, cola, waitingClients, stats.completados, platosServidos])
 
   // Resize mesa array when the user changes num_mesas in config (only when idle)
   useEffect(() => {
@@ -145,7 +176,10 @@ export function useSimulation(): SimulationHook {
       case "cliente": {
         const estado = payload.estado as string
         const cid    = payload.cliente_id as number
-        if (estado === "sentado") {
+        if (estado === "llegando") {
+          setWaitingClients(prev => [...prev, { id: cid }])
+        } else if (estado === "sentado") {
+          setWaitingClients(prev => prev.filter(c => c.id !== cid))
           setMesas(prev => {
             const idx = prev.findIndex(m => !m.ocupada)
             if (idx === -1) return prev
@@ -158,7 +192,15 @@ export function useSimulation(): SimulationHook {
             }
             return next
           })
-        } else if (estado === "fue" || estado === "rechazado") {
+        } else if (estado === "comiendo") {
+          setMesas(prev => {
+            const idx = clientMesaMapRef.current.get(cid)
+            if (idx === undefined) return prev
+            const next = [...prev]
+            next[idx] = { ...next[idx], comiendo: true }
+            return next
+          })
+        } else if (estado === "fue") {
           setMesas(prev => {
             const idx = clientMesaMapRef.current.get(cid)
             if (idx === undefined) return prev
@@ -171,9 +213,32 @@ export function useSimulation(): SimulationHook {
         break
       }
 
+      // ── error events — handle client rejections that need mesa cleanup ───────
+      case "error": {
+        const cid   = payload.cliente_id as number | undefined
+        const razon = payload.razon as string
+        if (cid !== undefined) {
+          if (razon === "sin_mesa") {
+            // Never got a table — just remove from waiting queue
+            setWaitingClients(prev => prev.filter(c => c.id !== cid))
+          } else if (razon === "cola_llena" || razon === "timeout_plato") {
+            // Was seated but got rejected later — free their mesa slot
+            setMesas(prev => {
+              const idx = clientMesaMapRef.current.get(cid)
+              if (idx === undefined) return prev
+              clientMesaMapRef.current.delete(cid)
+              const next = [...prev]
+              next[idx] = { ocupada: false }
+              return next
+            })
+          }
+        }
+        break
+      }
+
       // ── semaphore events — drive the order queue ─────────────────────────────
       case "sem": {
-        const accion = payload.accion as string
+        const accion  = payload.accion as string
         const recurso = payload.recurso as string
         if (accion === "PUT" && recurso === "cola_pedidos") {
           const item: OrderItem = {
@@ -220,6 +285,7 @@ export function useSimulation(): SimulationHook {
             cliente_id: payload.cliente_id as number | undefined,
           },
         }))
+        if (payload.estado === "entregado") setPlatosServidos(n => n + 1)
         break
       }
 
@@ -283,6 +349,7 @@ export function useSimulation(): SimulationHook {
   const start = useCallback(async () => {
     // Reset visual state first
     setMesas(emptyMesas(config.num_mesas))
+    setWaitingClients([])
     setCola([])
     setCocineros({})
     setMeseros({})
@@ -290,6 +357,7 @@ export function useSimulation(): SimulationHook {
     setDeadlockState("none")
     setSummary(null)
     setStats(DEFAULT_STATS)
+    setPlatosServidos(0)
     clientMesaMapRef.current.clear()
     logCounterRef.current = 0
 
@@ -314,11 +382,13 @@ export function useSimulation(): SimulationHook {
     setStatus("idle")
     setSummary(null)
     setLogs([])
+    setWaitingClients([])
     setCola([])
     setCocineros({})
     setMeseros({})
     setDeadlockState("none")
     setStats(DEFAULT_STATS)
+    setPlatosServidos(0)
     setMesas(emptyMesas(config.num_mesas))
     clientMesaMapRef.current.clear()
     logCounterRef.current = 0
@@ -326,7 +396,7 @@ export function useSimulation(): SimulationHook {
 
   return {
     status, connected, escenario, escenarios, config, setConfig,
-    stats, mesas, cola, cocineros, meseros, logs, lastEvent,
-    deadlockState, summary, start, stop, reset,
+    stats, resourceStats, mesas, waitingClients, cola, cocineros, meseros,
+    logs, lastEvent, deadlockState, summary, start, stop, reset,
   }
 }

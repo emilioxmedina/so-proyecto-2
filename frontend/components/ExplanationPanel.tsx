@@ -132,8 +132,8 @@ export function ExplanationPanel({ lastEvent, status, deadlockState, stats }: Ex
   const { text, tone } = buildExplanation(lastEvent, status, deadlockState, stats)
 
   return (
-    <div className={`shrink-0 border-t px-5 py-3 text-[12px] leading-relaxed transition-colors ${TONE_STYLES[tone]}`}>
-      <span className="font-semibold text-gray-500 mr-2 text-[10px] uppercase tracking-widest">
+    <div className={`shrink-0 border-t px-5 py-3 text-sm leading-relaxed transition-colors ${TONE_STYLES[tone]}`}>
+      <span className="font-semibold text-gray-400 mr-2 text-xs uppercase tracking-widest">
         Estado actual
       </span>
       {text}

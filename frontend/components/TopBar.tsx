@@ -18,7 +18,7 @@ export function TopBar({ status, connected, escenario, onStart, onStop }: TopBar
       <div className="flex items-center gap-3">
         <span className="text-lg font-bold tracking-tight">🍽️ Restaurante Concurrente</span>
         {status !== "idle" && (
-          <Badge variant="outline" className="text-xs border-gray-600 text-gray-300">
+          <Badge variant="outline" className="text-sm border-gray-600 text-gray-300">
             {escenario}
           </Badge>
         )}
@@ -29,7 +29,7 @@ export function TopBar({ status, connected, escenario, onStart, onStop }: TopBar
       </div>
 
       <div className="flex items-center gap-2">
-        <span className={`text-xs font-mono px-2 py-1 rounded ${
+        <span className={`text-sm font-mono px-2 py-1 rounded ${
           status === "running"  ? "bg-green-900/40 text-green-400" :
           status === "finished" ? "bg-blue-900/40 text-blue-400"   :
                                   "bg-gray-800 text-gray-500"

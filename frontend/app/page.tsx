@@ -3,7 +3,6 @@
 import { useSimulation } from "@/lib/useSimulation"
 import { TopBar }          from "@/components/TopBar"
 import { RestaurantMap }   from "@/components/RestaurantMap"
-import { OrderQueue }      from "@/components/OrderQueue"
 import { ConfigSidebar }   from "@/components/ConfigSidebar"
 import { ExplanationPanel }from "@/components/ExplanationPanel"
 import { LogViewer }       from "@/components/LogViewer"
@@ -33,11 +32,12 @@ export default function Page() {
             cocineros={sim.cocineros}
             meseros={sim.meseros}
             status={sim.status}
+            waitingClients={sim.waitingClients}
+            cola={sim.cola}
           />
-          <OrderQueue cola={sim.cola} />
 
           {/* Summary overlay when simulation ends */}
-          <SummaryOverlay summary={sim.summary} onReset={sim.reset} />
+          <SummaryOverlay summary={sim.summary} resourceStats={sim.resourceStats} onReset={sim.reset} />
         </div>
 
         {/* Config + stats ── right sidebar */}
@@ -48,6 +48,7 @@ export default function Page() {
             status={sim.status}
             escenarios={sim.escenarios}
             stats={sim.stats}
+            resourceStats={sim.resourceStats}
           />
         </div>
       </div>
